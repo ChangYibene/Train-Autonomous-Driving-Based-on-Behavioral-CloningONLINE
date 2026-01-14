@@ -1,106 +1,100 @@
 import streamlit as st
-import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
+import numpy as np
 import time
 from simulation_core import SimulationCore
 
-# 页面基础配置
-st.set_page_config(page_title="高铁自动驾驶仿真平台", layout="wide")
+# 1. 页面宽屏配置
+st.set_page_config(page_title="高铁自动驾驶多维度监控", layout="wide")
 
-# 初始化核心仿真引擎 (使用 session_state 保持对象存续)
 if 'core' not in st.session_state:
     st.session_state.core = SimulationCore()
-    # 初始化默认线路
-    st.session_state.core.track.apply_limit(0, 5000, 200)
-    st.session_state.core.track.apply_limit(5000, 10000, 350)
-    st.session_state.core.track.calculate_braking_curve()
 
-st.title("🚄 高铁自动驾驶行为克隆平台")
-st.markdown("---")
+st.title("🚄 高铁自动驾驶：多维度实时状态监控")
 
-# --- 侧边栏：线路与模式配置 ---
+# --- 2. 侧边栏：线路与模型配置 ---
 with st.sidebar:
-    st.header("⚙️ 控制面板")
-    mode = st.radio("选择模式", ["CR400AF + MPC仿真", "真实数据驱动"])
-
-    st.subheader("线路限速设置 (km/h)")
-    v1 = st.number_input("0-5km 限速", value=200)
-    v2 = st.number_input("5-10km 限速", value=350)
-
-    if st.button("更新线路设置"):
+    st.header("⚙️ 实验参数")
+    train_type = st.selectbox("列车型号", ["CR400AF (复兴号)", "METRO (地铁模式)"])
+    st.session_state.core.is_metro_mode = (train_type == "METRO (地铁模式)")
+    
+    st.subheader("线路限速 (km/h)")
+    v1 = st.slider("0-5km 段", 0, 350, 250)
+    v2 = st.slider("5-15km 段", 0, 350, 300)
+    
+    if st.button("同步至仿真环境"):
         st.session_state.core.track.reset_limits()
         st.session_state.core.track.apply_limit(0, 5000, v1)
         st.session_state.core.track.apply_limit(5000, 15000, v2)
         st.session_state.core.track.calculate_braking_curve()
-        st.success("线路已更新！")
+        st.success("线路参数已下发！")
 
-# --- 主界面：操作流程 ---
-col1, col2, col3 = st.columns(3)
-with col1:
-    btn_mpc = st.button("🚀 第一步：启动 MPC 采集", use_container_width=True)
-with col2:
-    btn_train = st.button("🧠 第二步：训练 AI 模型", use_container_width=True)
-with col3:
-    btn_ai = st.button("🤖 第三步：启动 AI 验证", use_container_width=True)
+# --- 3. 布局设计：实时指标卡片 ---
+m_col1, m_col2, m_col3, m_col4 = st.columns(4)
+pos_m = m_col1.empty()
+vel_m = m_col2.empty()
+acc_m = m_col3.empty()
+force_m = m_col4.empty()
 
-# 绘图与数据占位符
-chart_placeholder = st.empty()
-metrics_col1, metrics_col2, metrics_col3 = st.columns(3)
-pos_metric = metrics_col1.empty()
-vel_metric = metrics_col2.empty()
-acc_metric = metrics_col3.empty()
+st.markdown("---")
 
+# --- 4. 关键：多维度双图表 ---
+st.subheader("📈 动力学实时监测")
+# 图表 A：速度对比
+st.caption("速度-距离 (Speed-Distance Profile)")
+speed_chart = st.line_chart(pd.DataFrame(columns=["实际速度", "目标限速"]))
 
-# --- 仿真运行逻辑 ---
-def run_simulation(sim_mode):
+# 图表 B：受力与加速度 (更多维度)
+st.caption("控制指令与物理响应 (Control & Physics Response)")
+physics_chart = st.line_chart(pd.DataFrame(columns=["控制指令(u)", "加速度(m/s²)"]))
+
+# --- 5. 仿真逻辑：数据流式注入 ---
+def run_enhanced_sim(mode):
     st.session_state.core.reset()
-    history = {"pos": [], "vel": [], "target": []}
+    
+    # 局部缓存，用于平滑曲线渲染
+    for _ in range(2500):
+        data = st.session_state.core.step(mode) #
+        
+        # A. 更新仪表盘数字
+        pos_m.metric("当前位置", f"{data['pos']:.1f} m")
+        vel_m.metric("运行速度", f"{data['vel']:.1f} km/h")
+        acc_m.metric("实时加速度", f"{data['acc']:.2f} m/s²")
+        force_m.metric("控制杆位", f"{data['u']:.2%}") #
 
-    # 模拟定时器循环
-    for _ in range(1000):
-        data = st.session_state.core.step(sim_mode)
+        # B. 构造流式数据行
+        # 维度 1 & 2: 速度图
+        speed_row = pd.DataFrame({
+            "实际速度": [data['vel']],
+            "目标限速": [data['target_v']]
+        })
+        
+        # 维度 3 & 4: 物理响应图 (加速度、控制指令)
+        physics_row = pd.DataFrame({
+            "控制指令(u)": [data['u']],
+            "加速度(m/s²)": [data['acc']]
+        })
 
-        # 记录数据用于绘图
-        history["pos"].append(data["pos"])
-        history["vel"].append(data["vel"])
-        history["target"].append(data["target_v"])
-
-        # 实时更新仪表盘
-        pos_metric.metric("当前位置", f"{data['pos']:.1f} m")
-        vel_metric.metric("当前速度", f"{data['vel']:.1f} km/h")
-        acc_metric.metric("加速度", f"{data['acc']:.2f} m/s²")
-
-        # 每隔 10 帧刷新一次图表提高性能
-        if _ % 10 == 0:
-            fig, ax = plt.subplots(figsize=(10, 4))
-            ax.plot(history["pos"], history["vel"], label="实际速度", color="blue")
-            ax.plot(history["pos"], history["target"], 'r--', label="目标限速", alpha=0.6)
-            ax.set_xlabel("距离 (m)")
-            ax.set_ylabel("速度 (km/h)")
-            ax.legend()
-            ax.grid(True)
-            chart_placeholder.pyplot(fig)
-            plt.close(fig)
+        # C. 实时追加
+        speed_chart.add_rows(speed_row)
+        physics_chart.add_rows(physics_row)
 
         if data["status"] != "RUNNING":
-            st.write(f"### 运行结束: {data['status']}")
-            if data["status"] == "SUCCESS": st.balloons()
+            if data["status"] == "SUCCESS":
+                st.balloons()
+                st.success("✅ 任务完成：列车已安全停靠。")
+            else:
+                st.error(f"⚠️ 仿真中断：{data['status']}")
             break
-        time.sleep(0.01)
+            
+        time.sleep(0.005) # 极速模式
 
-
-if btn_mpc:
-    run_simulation("MPC")
-
-if btn_ai:
+# 操作区
+c1, c2 = st.columns(2)
+if c1.button("启动 MPC 专家采集", use_container_width=True):
+    run_enhanced_sim("MPC")
+if c2.button("启动 AI 行为克隆验证", use_container_width=True):
     if not st.session_state.core.dataset:
-        st.error("请先运行 MPC 采集数据！")
+        st.error("请先完成第一步数据采集")
     else:
-        run_simulation("AI")
-
-if btn_train:
-    with st.spinner("模型训练中..."):
-        # 模拟训练过程
-        time.sleep(2)
-        st.success("AI 模型训练完成！(最终 Loss: 0.0012)")
+        run_enhanced_sim("AI")
