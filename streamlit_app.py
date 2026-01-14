@@ -17,7 +17,7 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# 注入自定义 CSS 以增强学术氛围
+# 注入自定义 CSS (学术风格)
 st.markdown("""
 <style>
     .stMetric {
@@ -43,30 +43,54 @@ st.markdown("""
 
 if 'core' not in st.session_state:
     st.session_state.core = SimulationCore()
-    # 默认初始化标准线路
-    st.session_state.core.track.apply_limit(0, 5000, 200)
-    st.session_state.core.track.apply_limit(5000, 10000, 350)
-    st.session_state.core.track.calculate_braking_curve()
+    # === 初始化默认线路 (6个区间) ===
+    # Total Distance: 15km
+    track = st.session_state.core.track
+    track.reset_limits()
+    track.apply_limit(0, 2000, 120)      # 起步区
+    track.apply_limit(2000, 5000, 250)   # 加速区
+    track.apply_limit(5000, 10000, 350)  # 高速巡航区
+    track.apply_limit(10000, 12000, 200) # 预减速区
+    track.apply_limit(12000, 14000, 100) # 进站区
+    track.apply_limit(14000, 15000, 45)  # 停车区
+    track.calculate_braking_curve()
 
-# --- 侧边栏配置 ---
+# --- 侧边栏：实验设置 ---
 with st.sidebar:
     st.header("⚙️ System Configuration")
     
-    st.subheader("1. Track Profile (线路参数)")
-    limit_v1 = st.number_input("Limit 0-5km (km/h)", value=200, step=10)
-    limit_v2 = st.number_input("Limit 5-10km (km/h)", value=350, step=10)
-    
-    if st.button("Apply Parameters", use_container_width=True):
-        st.session_state.core.track.reset_limits()
-        st.session_state.core.track.apply_limit(0, 5000, limit_v1)
-        st.session_state.core.track.apply_limit(5000, 10000, limit_v2)
-        st.session_state.core.track.calculate_braking_curve()
-        st.success("Track Profile Updated.")
+    with st.expander("1. Track Profile (6 Segments)", expanded=True):
+        st.caption("Customize Speed Limits (km/h)")
+        
+        # 定义 6 个可调节区间
+        c1, c2 = st.columns(2)
+        v1 = c1.number_input("0 - 2km", value=120, step=10)
+        v2 = c2.number_input("2 - 5km", value=250, step=10)
+        
+        v3 = c1.number_input("5 - 10km", value=350, step=10)
+        v4 = c2.number_input("10 - 12km", value=200, step=10)
+        
+        v5 = c1.number_input("12 - 14km", value=100, step=10)
+        v6 = c2.number_input("14 - 15km", value=45, step=10)
+        
+        if st.button("Apply Profile", use_container_width=True):
+            track = st.session_state.core.track
+            track.reset_limits()
+            # 批量应用 6 段限速
+            track.apply_limit(0, 2000, v1)
+            track.apply_limit(2000, 5000, v2)
+            track.apply_limit(5000, 10000, v3)
+            track.apply_limit(10000, 12000, v4)
+            track.apply_limit(12000, 14000, v5)
+            track.apply_limit(14000, 15000, v6)
+            
+            track.calculate_braking_curve()
+            st.success("6-Segment Profile Updated.")
 
     st.markdown("---")
-    st.subheader("2. Hyperparameters (训练超参)")
-    lr = st.selectbox("Learning Rate", [1e-2, 1e-3, 1e-4], index=1)
-    train_epochs = st.slider("Epochs", 10, 200, 50)
+    with st.expander("2. Hyperparameters (训练超参)", expanded=False):
+        lr = st.selectbox("Learning Rate", [1e-2, 1e-3, 1e-4], index=1)
+        train_epochs = st.slider("Epochs", 10, 200, 50)
 
 # ==========================================
 # Layout Strategy: Tabs for Workflow
@@ -105,7 +129,7 @@ with tab_sim:
 
     def render_academic_plot(history, mode):
         """
-        绘制符合学术标准的 V-S 曲线
+        绘制符合学术标准的 V-S 曲线 (支持复杂多区间显示)
         """
         fig, ax = plt.subplots(figsize=(12, 5))
         
@@ -151,15 +175,15 @@ with tab_sim:
         # 进度条
         p_bar = st.progress(0)
         
-        for step in range(3000):
+        for step in range(3500): # 增加最大步数以适应复杂线路
             # 执行一步物理仿真
             data = st.session_state.core.step(mode)
             
-            # 更新遥测数据 (Section 2)
+            # 更新遥测数据
             metric_pos.metric("Position ($s$)", f"{data['pos']:.1f} m")
             metric_vel.metric("Velocity ($v$)", f"{data['vel']:.1f} km/h")
             metric_acc.metric("Acceleration ($a$)", f"{data['acc']:.2f} m/s²")
-            # 兼容处理 u，防止 KeyError
+            # 兼容处理 u
             u_val = data.get('u', 0.0) if 'u' in data else getattr(st.session_state.core.mpc, 'last_u', 0.0)
             metric_u.metric("Control Input ($u$)", f"{u_val:.2f}")
             
@@ -167,12 +191,12 @@ with tab_sim:
             history['pos'].append(data['pos'])
             history['vel'].append(data['vel'])
             
-            # 刷新图表 (Section 3) - 降频处理以保证流畅度
-            if step % 10 == 0:
+            # 刷新图表 - 降频处理保证流畅度
+            if step % 15 == 0:
                 fig = render_academic_plot(history, mode)
                 plot_placeholder.pyplot(fig)
                 plt.close(fig)
-                p_bar.progress(min(step / 2500, 1.0))
+                p_bar.progress(min(step / 3000, 1.0))
             
             # 终止条件判断
             if data['status'] != "RUNNING":
@@ -221,12 +245,11 @@ with tab_train:
         if data_count == 0:
             st.error("Dataset is empty!")
         else:
-            # === 真实的 PyTorch 训练循环 (解决停车问题的关键) ===
+            # === PyTorch Training Loop ===
             try:
                 # 1. 准备数据
                 train_log.info("Preprocessing tensors...")
                 dataset = st.session_state.core.dataset
-                # dataset item format: ((scalar, seq), u)
                 
                 scalars = [item[0][0] for item in dataset]
                 seqs = [item[0][1] for item in dataset]
@@ -236,9 +259,9 @@ with tab_train:
                 t_seqs = torch.tensor(seqs, dtype=torch.float32).unsqueeze(1) # [Batch, 1, 50]
                 t_targets = torch.tensor(targets, dtype=torch.float32).unsqueeze(1)
                 
-                # 2. 初始化网络与优化器
+                # 2. 初始化网络
                 net = st.session_state.core.net
-                net.train() # 启用训练模式
+                net.train()
                 optimizer = optim.Adam(net.parameters(), lr=lr)
                 criterion = nn.MSELoss()
                 
@@ -248,24 +271,20 @@ with tab_train:
                 
                 for epoch in range(train_epochs):
                     optimizer.zero_grad()
-                    
-                    # Forward
                     outputs = net(t_scalars, t_seqs)
                     loss = criterion(outputs, t_targets)
-                    
-                    # Backward
                     loss.backward()
                     optimizer.step()
                     
-                    # Visualization
+                    # Log Loss
                     current_loss = loss.item()
                     loss_chart.add_rows([current_loss])
                     prog_train.progress((epoch + 1) / train_epochs)
                     
-                    time.sleep(0.02) # 视觉延迟
+                    time.sleep(0.02)
                 
-                # 4. 保存模型状态
-                net.eval() # 切换回推理模式
+                # 4. 保存模型
+                net.eval()
                 st.session_state.core.net = net
                 train_log.success(f"Training Complete! Final Loss: {current_loss:.6f}")
                 
@@ -278,7 +297,6 @@ with tab_train:
 with tab_data:
     st.markdown("### 📊 Dataset Distribution Analysis")
     if st.session_state.core.dataset:
-        # 提取控制量 u 的分布
         actions = [item[1] for item in st.session_state.core.dataset]
         
         fig_hist, ax_hist = plt.subplots(figsize=(10, 4))
@@ -287,7 +305,6 @@ with tab_data:
         ax_hist.set_xlabel("Control Input $u$ (-1.0 to 1.0)")
         ax_hist.set_ylabel("Frequency")
         ax_hist.grid(axis='y', linestyle='--', alpha=0.5)
-        
         st.pyplot(fig_hist)
         
         st.markdown(f"**Mean Action:** {np.mean(actions):.4f}")
